@@ -62,7 +62,7 @@ class _MediaError(RuntimeError):
 
 
 _LOGIN_HINTS = ("login", "log in", "cookies", "rate-limit", "rate limit", "authentication", "private",
-                "429", "too many requests")
+                "429", "too many requests", "empty media response")
 
 
 # Progressively smaller selectors, tried in order until a file fits under the cap.
@@ -163,8 +163,9 @@ def fetch_social_media(url: str, proxy_urls=(None,)) -> tuple[bytes, str, dict]:
                     "noplaylist": True,
                     "quiet": True,
                     "no_warnings": True,
-                    "socket_timeout": 20,
-                    "retries": 2,
+                    "socket_timeout": 15,
+                    "retries": 1,
+                    "extractor_retries": 1,
                 }
                 if proxy:
                     base["proxy"] = proxy
@@ -190,7 +191,7 @@ def fetch_social_media(url: str, proxy_urls=(None,)) -> tuple[bytes, str, dict]:
                         with yt_dlp.YoutubeDL(opts) as ydl:
                             ydl.process_ie_result(copy.deepcopy(info), download=True)
                     except yt_dlp.utils.DownloadError as e:
-                        log.warning("yt-dlp failed (format %s): %s", fmt, _redact(e))
+                        log.warning("rtk: yt-dlp failed (format %s): %s", fmt, _redact(e))
                         if "format" in str(e).lower() and "not available" in str(e).lower():
                             continue
                         raise
@@ -218,12 +219,15 @@ def fetch_social_media(url: str, proxy_urls=(None,)) -> tuple[bytes, str, dict]:
                                     "thumbnail": info.get("thumbnail") or "",
                                     "title": info.get("title") or ""}
             except Exception as e:  # try next proxy
-                log.warning("download attempt failed: %s", _redact(e))
+                log.warning("rtk: download attempt failed: %s", _redact(e))
                 last = e
     if last is not None and not isinstance(last, _MediaError) and any(h in str(last).lower() for h in _LOGIN_HINTS):
-        raise RuntimeError(
-            "This site asked for a login or blocked the request (the video may be private, "
-            "or the server's IP is blocked). Only public videos work; try another one.") from last
+        msg = ("This site asked for a login or blocked the request (the video may be private, "
+               "or the server's IP is blocked). Only public videos work; try another one.")
+        if not any(proxy_urls):
+            msg += (" If this keeps happening, the server owner can set WEBSHARE_PROXY_USERNAME and "
+                    "WEBSHARE_PROXY_PASSWORD to route downloads through a residential proxy.")
+        raise RuntimeError(msg) from last
     raise last
 
 

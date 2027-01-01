@@ -30,6 +30,8 @@ Instagram and Facebook often serve video and audio as separate streams, so the b
 
 Instagram is stricter than Facebook: it often asks for a login or blocks datacenter IPs, so it may fail more often. Only public reels work; no cookies or logins are used.
 
+Instagram usually blocks datacenter IPs with "Instagram sent an empty media response". Set `WEBSHARE_PROXY_USERNAME` and `WEBSHARE_PROXY_PASSWORD` (a residential plan) on the server and Instagram downloads go through the proxy first, with a direct attempt as a last resort.
+
 ## Backend API (Render / Android client)
 `api.py` is a FastAPI service for the Android app. The Streamlit app is unchanged and keeps working.
 
