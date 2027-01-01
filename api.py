@@ -101,7 +101,10 @@ def _run_job(job: Job, text: str, api_key: str, model: str, languages: list[str]
         job.title, job.source, job.recipe = result.title, result.source, result.data
         job.status = "done"
     except Exception as e:  # report any failure to the client, never crash the worker
-        job.error = f"{type(e).__name__}: {e}"[:500]
+        if isinstance(e, (ValueError, RuntimeError)):  # our own user-facing messages
+            job.error = str(e)[:500]
+        else:
+            job.error = f"{type(e).__name__}: {e}"[:500]
         job.status = "error"
 
 

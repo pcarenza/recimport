@@ -26,6 +26,8 @@ streamlit run app.py
 ## Facebook and Instagram reels
 Paste a **public** Facebook or Instagram reel/video link. The app downloads it with `yt-dlp` (direct first, then through the Webshare proxy if configured) and sends the video to Gemini, which uses the speech, on-screen text and post caption. Limits: public videos only, ~19 MB max, and Facebook may block cloud IPs or change its site (update `yt-dlp` if downloads start failing).
 
+Instagram and Facebook often serve video and audio as separate streams, so the backend merges them with a bundled ffmpeg (`imageio-ffmpeg`).
+
 Instagram is stricter than Facebook: it often asks for a login or blocks datacenter IPs, so it may fail more often. Only public reels work; no cookies or logins are used.
 
 ## Backend API (Render / Android client)

@@ -123,6 +123,24 @@ def test_error_path(client, monkeypatch):
     assert client.get(f"/v1/jobs/{job_id}/rtk", headers=auth()).status_code == 409
 
 
+def test_runtime_error_shows_plain_message(client, monkeypatch):
+    def boom(text, **kw):
+        raise RuntimeError("too big")
+
+    monkeypatch.setattr(api.pipeline, "run_pipeline", boom)
+    body = wait_job(client, submit(client).json()["id"])
+    assert body["error"] == "too big"
+
+
+def test_other_error_keeps_class_name(client, monkeypatch):
+    def boom(text, **kw):
+        raise KeyError("k")
+
+    monkeypatch.setattr(api.pipeline, "run_pipeline", boom)
+    body = wait_job(client, submit(client).json()["id"])
+    assert body["error"].startswith("KeyError:")
+
+
 def test_unknown_job_404(client):
     assert client.get("/v1/jobs/nope", headers=auth()).status_code == 404
     assert client.get("/v1/jobs/nope/rtk", headers=auth()).status_code == 404

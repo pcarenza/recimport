@@ -1,8 +1,10 @@
 """Helpers: YouTube id parsing, transcript fetching, thumbnail, and .rtk packaging."""
 from __future__ import annotations
 
+import copy
 import io
 import json
+import logging
 import re
 import uuid
 import zipfile
@@ -59,7 +61,8 @@ class _MediaError(RuntimeError):
     """Our own user-facing download errors (never translated into the login message)."""
 
 
-_LOGIN_HINTS = ("login", "log in", "cookies", "rate-limit", "rate limit", "authentication", "private")
+_LOGIN_HINTS = ("login", "log in", "cookies", "rate-limit", "rate limit", "authentication", "private",
+                "429", "too many requests")
 
 
 # Progressively smaller selectors, tried in order until a file fits under the cap.
@@ -68,6 +71,31 @@ FB_FORMATS = (
     "best[ext=mp4][height<=480]/best[height<=480]",
     "worst[ext=mp4]/worst",
 )
+
+
+# Separate video+audio (DASH) streams; need ffmpeg to merge.
+MERGE_FORMATS = (
+    "bv*[height<=720]+ba/b[height<=720]",
+    "bv*[height<=480]+ba/b[height<=480]",
+    "wv*+wa/w",
+)
+
+log = logging.getLogger("rtk")
+
+
+def _ffmpeg_path() -> str | None:
+    """Path of the bundled ffmpeg (imageio-ffmpeg), or None if unavailable."""
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def _redact(text) -> str:
+    """Hide credentials in URLs (://user:pass@host -> ://***@host)."""
+    return re.sub(r"://[^@/\s]+@", "://***@", str(text))
 
 
 def _fb_known_size(info: dict) -> int | None:
@@ -79,6 +107,32 @@ def _fb_known_size(info: dict) -> int | None:
     sizes = [f.get("filesize") or f.get("filesize_approx") for f in info.get("formats") or []]
     sizes = [int(x) for x in sizes if x]
     return min(sizes) if sizes else None
+
+
+_INTERMEDIATE_RE = re.compile(r"\.f[\w-]+\.\w+$")
+
+
+def _finished_files(dir) -> list:
+    """Final output files in `dir`, excluding yt-dlp intermediates and partials."""
+    from pathlib import Path
+
+    out = []
+    for f in Path(dir).iterdir():
+        if not f.is_file():
+            continue
+        n = f.name
+        if _INTERMEDIATE_RE.search(n) or n.endswith((".part", ".ytdl", ".temp")) or ".part-" in n:
+            continue
+        out.append(f)
+    return out
+
+
+def _clear_dir(dir) -> None:
+    from pathlib import Path
+
+    for f in Path(dir).iterdir():
+        if f.is_file():
+            f.unlink()
 
 
 def fetch_social_media(url: str, proxy_urls=(None,)) -> tuple[bytes, str, dict]:
@@ -94,55 +148,77 @@ def fetch_social_media(url: str, proxy_urls=(None,)) -> tuple[bytes, str, dict]:
 
     mb = 1024 * 1024
     last = None
+    ffmpeg = _ffmpeg_path()
+    formats = FB_FORMATS + (MERGE_FORMATS if ffmpeg else ())
+
+    def too_large(n):
+        return _MediaError(
+            f"This video is too large to process (about {n / mb:.0f} MB; "
+            f"limit {MAX_MEDIA_BYTES // mb} MB). Try a shorter reel.")
+
     for proxy in proxy_urls:
         with tempfile.TemporaryDirectory() as tmp:
-            info = {}
             try:
+                base = {
+                    "noplaylist": True,
+                    "quiet": True,
+                    "no_warnings": True,
+                    "socket_timeout": 20,
+                    "retries": 2,
+                }
+                if proxy:
+                    base["proxy"] = proxy
+                # Fetch the page once; selectors are applied to the saved info.
+                with yt_dlp.YoutubeDL(dict(base)) as ydl:
+                    info = ydl.extract_info(url, download=False, process=False)
+                if info and info.get("entries"):
+                    info = next(iter(info["entries"]))
+                info = info or {}
                 files = []
-                for fmt in FB_FORMATS:
-                    opts = {
-                        "format": fmt,  # one file with video+audio
+                biggest = 0
+                for fmt in formats:
+                    opts = dict(base)
+                    opts.update({
+                        "format": fmt,
                         "outtmpl": str(Path(tmp) / "media.%(ext)s"),
-                        "noplaylist": True,
-                        "quiet": True,
-                        "no_warnings": True,
                         "max_filesize": MAX_MEDIA_BYTES,
-                        "socket_timeout": 20,
-                        "retries": 2,
-                    }
-                    if proxy:
-                        opts["proxy"] = proxy
+                    })
+                    if fmt in MERGE_FORMATS:
+                        opts["ffmpeg_location"] = ffmpeg
+                        opts["merge_output_format"] = "mp4"
                     try:
                         with yt_dlp.YoutubeDL(opts) as ydl:
-                            got = ydl.extract_info(url, download=True)
-                        if got:
-                            info = got
+                            ydl.process_ie_result(copy.deepcopy(info), download=True)
                     except yt_dlp.utils.DownloadError as e:
+                        log.warning("yt-dlp failed (format %s): %s", fmt, _redact(e))
                         if "format" in str(e).lower() and "not available" in str(e).lower():
                             continue
                         raise
-                    files = [f for f in Path(tmp).iterdir() if f.is_file()]
-                    if files:
-                        break
+                    files = _finished_files(Path(tmp))
+                    if not files:
+                        _clear_dir(tmp)  # drop leftover intermediates before next selector
+                        continue
+                    over = [f for f in files if f.stat().st_size > MAX_MEDIA_BYTES]
+                    if over:
+                        biggest = max(biggest, max(f.stat().st_size for f in over))
+                        _clear_dir(tmp)
+                        files = []
+                        continue
+                    break
                 if not files:
-                    size = _fb_known_size(info)
+                    size = biggest or _fb_known_size(info)
                     if size and size > MAX_MEDIA_BYTES:
-                        raise _MediaError(
-                            f"This video is too large to process (about {size / mb:.0f} MB; "
-                            f"limit {MAX_MEDIA_BYTES // mb} MB). Try a shorter reel.")
+                        raise too_large(size)
                     raise _MediaError("No downloadable video file was found "
                                        "(the video may be private, removed or too large).")
                 data = files[0].read_bytes()
-                if len(data) > MAX_MEDIA_BYTES:
-                    raise _MediaError(
-                        f"This video is too large to process (about {len(data) / mb:.0f} MB; "
-                        f"limit {MAX_MEDIA_BYTES // mb} MB). Try a shorter reel.")
                 mime = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
                         ".m4a": "audio/mp4", ".mp3": "audio/mp3"}.get(files[0].suffix.lower(), "video/mp4")
                 return data, mime, {"description": info.get("description") or "",
                                     "thumbnail": info.get("thumbnail") or "",
                                     "title": info.get("title") or ""}
             except Exception as e:  # try next proxy
+                log.warning("download attempt failed: %s", _redact(e))
                 last = e
     if last is not None and not isinstance(last, _MediaError) and any(h in str(last).lower() for h in _LOGIN_HINTS):
         raise RuntimeError(
