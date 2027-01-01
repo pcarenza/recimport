@@ -163,7 +163,7 @@ def fetch_social_media(url: str, proxy_urls=(None,)) -> tuple[bytes, str, dict]:
                     "noplaylist": True,
                     "quiet": True,
                     "no_warnings": True,
-                    "socket_timeout": 15,
+                    "socket_timeout": 45 if proxy else 15,
                     "retries": 1,
                     "extractor_retries": 1,
                 }

@@ -313,3 +313,37 @@ def test_fast_fail_options(monkeypatch):
     assert seen
     for o in seen:
         assert o["socket_timeout"] == 15 and o["retries"] == 1 and o["extractor_retries"] == 1
+
+
+def test_proxy_attempt_uses_longer_socket_timeout(monkeypatch):
+    seen = []
+
+    class Fake:
+        def __init__(self, opts):
+            seen.append(dict(opts))
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, *a, **k):
+            if self.opts.get("proxy"):
+                raise yt_dlp.utils.DownloadError("ERROR: proxy attempt failed")
+            return {}
+
+        def process_ie_result(self, *a, **k):
+            return {}
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
+    try:
+        rtk.fetch_social_media("https://www.facebook.com/reel/1", proxy_urls=("http://u:p@h:1", None))
+    except Exception:
+        pass
+    proxied = [o for o in seen if o.get("proxy")]
+    direct = [o for o in seen if not o.get("proxy")]
+    assert proxied and direct
+    assert all(o["socket_timeout"] == 45 and o["retries"] == 1 and o["extractor_retries"] == 1 for o in proxied)
+    assert all(o["socket_timeout"] == 15 and o["retries"] == 1 and o["extractor_retries"] == 1 for o in direct)
