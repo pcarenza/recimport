@@ -275,3 +275,41 @@ def test_finished_files(tmp_path):
         (tmp_path / n).write_bytes(b"x")
     got = {p.name for p in rtk._finished_files(tmp_path)}
     assert got == {n for n, ok in names.items() if ok}
+
+
+HINT = "WEBSHARE_PROXY_USERNAME"
+
+
+def test_empty_media_response_no_proxy_has_hint(monkeypatch):
+    msg = "ERROR: [Instagram] x: Instagram sent an empty media response. Check if this post is accessible"
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", _raising(msg))
+    with pytest.raises(RuntimeError) as ei:
+        rtk.fetch_social_media("https://www.instagram.com/reel/x/", proxy_urls=(None,))
+    assert str(ei.value).startswith("This site asked for a login or blocked the request")
+    assert HINT in str(ei.value) and "WEBSHARE_PROXY_PASSWORD" in str(ei.value)
+
+
+def test_empty_media_response_with_proxy_no_hint(monkeypatch):
+    msg = "ERROR: [Instagram] x: Instagram sent an empty media response."
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", _raising(msg))
+    with pytest.raises(RuntimeError) as ei:
+        rtk.fetch_social_media("https://www.instagram.com/reel/x/", proxy_urls=("http://u:p@h:1", None))
+    assert str(ei.value).startswith("This site asked for a login or blocked the request")
+    assert HINT not in str(ei.value)
+
+
+def test_fast_fail_options(monkeypatch):
+    seen = []
+    Fake = make_fake(set(rtk.FB_FORMATS))
+    orig = Fake.__init__
+
+    def init(self, opts):
+        seen.append(dict(opts))
+        orig(self, opts)
+
+    Fake.__init__ = init
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
+    rtk.fetch_social_media("https://www.facebook.com/reel/1")
+    assert seen
+    for o in seen:
+        assert o["socket_timeout"] == 15 and o["retries"] == 1 and o["extractor_retries"] == 1

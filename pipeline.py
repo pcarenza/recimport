@@ -50,8 +50,11 @@ def run_pipeline(url_or_text: str, *, api_key: str, model: str,
     have_proxy = bool(webshare_username and webshare_password)
 
     if rtk.is_social_video_url(url):
-        proxies = (None, f"http://{webshare_username}-rotate:{webshare_password}@p.webshare.io:80") \
-            if have_proxy else (None,)
+        if have_proxy:
+            purl = f"http://{webshare_username}-rotate:{webshare_password}@p.webshare.io:80"
+            proxies = (purl, None) if rtk.is_instagram_url(url) else (None, purl)
+        else:
+            proxies = (None,)
         media, mime, info = rtk.fetch_social_media(url, proxies)
         data = extractor.extract_recipe_from_media(media, mime, api_key, model, info["description"])
         thumb = rtk.fetch_image_png(info["thumbnail"]) if info.get("thumbnail") else None

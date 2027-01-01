@@ -93,8 +93,35 @@ def test_instagram_path(monkeypatch):
     url = "https://www.instagram.com/reel/XXXX/?igsh=abc"
     r = run_pipeline(f"yum {url}", api_key="K", model="M", webshare_username="u", webshare_password="p")
     assert seen["url"] == url and seen["cap"] == "CAPTION"
-    assert seen["proxies"] == (None, "http://u-rotate:p@p.webshare.io:80")
+    assert seen["proxies"] == ("http://u-rotate:p@p.webshare.io:80", None)
     assert r.source == "instagram" and r.canonical_url == url and r.thumbnail is None
+
+
+def _proxy_seen(monkeypatch, url, **creds):
+    seen = {}
+    monkeypatch.setattr(pipeline.rtk, "fetch_social_media",
+                        lambda u, proxies: seen.update(proxies=proxies)
+                        or (b"vid", "video/mp4", {"description": "", "thumbnail": ""}))
+    monkeypatch.setattr(pipeline.extractor, "extract_recipe_from_media",
+                        lambda media, mime, k, m, cap: dict(DATA))
+    run_pipeline(url, api_key="K", model="M", **creds)
+    return seen["proxies"]
+
+
+CREDS = {"webshare_username": "u", "webshare_password": "p"}
+PURL = "http://u-rotate:p@p.webshare.io:80"
+
+
+def test_proxy_order_instagram_with_creds(monkeypatch):
+    assert _proxy_seen(monkeypatch, "https://www.instagram.com/reel/XXXX/", **CREDS) == (PURL, None)
+
+
+def test_proxy_order_facebook_with_creds(monkeypatch):
+    assert _proxy_seen(monkeypatch, "https://fb.watch/abc/", **CREDS) == (None, PURL)
+
+
+def test_proxy_order_instagram_without_creds(monkeypatch):
+    assert _proxy_seen(monkeypatch, "https://www.instagram.com/reel/XXXX/") == (None,)
 
 
 def test_build_rtk_file():
