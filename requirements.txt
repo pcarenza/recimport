@@ -7,3 +7,4 @@ streamlit-local-storage>=0.0.25
 yt-dlp>=2025.1.1
 fastapi>=0.110
 uvicorn>=0.29
+imageio-ffmpeg>=0.5
